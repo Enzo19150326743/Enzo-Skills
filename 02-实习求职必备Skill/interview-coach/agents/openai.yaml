@@ -1,0 +1,5 @@
+interface:
+  display_name: "面试准备与口述回答"
+  short_description: "实习校招面试准备、自我介绍与英文翻译、经历深挖、题库跳转、临场速备、模拟与复盘"
+policy:
+  allow_implicit_invocation: true

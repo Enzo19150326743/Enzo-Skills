@@ -1,0 +1,4 @@
+interface:
+  display_name: "Context Handoff Keeper"
+  short_description: "复用固定交接入口，精简接手信息，并提供一句下一轮提示词"
+  default_prompt: "使用 $context-handoff-keeper 收口当前开发对话，复用固定交接入口并只保留接手所需信息；完成后给出入口链接和一句接手提示词。"
