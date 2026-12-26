@@ -5,6 +5,9 @@ import re
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
+from zipfile import BadZipFile
+from docx.opc.exceptions import PackageNotFoundError
+from lxml.etree import XMLSyntaxError
 from tempfile import NamedTemporaryFile
 
 from docx import Document
@@ -124,7 +127,7 @@ def new_document(**metadata):
     trim_body(doc, keep_cover=bool(metadata))
     if metadata:
         for key in FIELDS[:3]:
-            if not str(metadata.get(key, "")).strip():
+            if not isinstance(metadata.get(key), str) or not metadata[key].strip():
                 raise ValueError("缺少封面字段 " + key)
         optional = [p for p in doc.paragraphs if p.text in (TOKENS["meeting"], TOKENS["time"])]
         values = {key: str(metadata.get(key) or "") for key in FIELDS}
@@ -155,6 +158,34 @@ def add_link_to_source(doc, title, url):
 def add_blocks(doc, blocks):
     if isinstance(blocks, str):
         blocks = [blocks]
+    if not isinstance(blocks, list) or not blocks:
+        raise ValueError("正文需要字符串或内容块数组")
+    wrote = False
+    for block in blocks:
+        if isinstance(block, str):
+            wrote = wrote or bool(block.strip())
+        elif isinstance(block, dict):
+            keys = block.keys() & {"note", "heading", "url", "links"}
+            if len(keys) != 1:
+                raise ValueError("每个内容块需要且只能有一种类型")
+            kind = next(iter(keys))
+            if kind == "links":
+                links = block[kind]
+                if not isinstance(links, list) or not links or any(
+                    not isinstance(pair, (list, tuple)) or len(pair) != 2 or
+                    not all(isinstance(x, str) and x.strip() for x in pair)
+                    for pair in links
+                ):
+                    raise ValueError("每个导航项需要文字和目标书签")
+            elif not isinstance(block[kind], str) or not block[kind].strip():
+                raise ValueError(f"{kind} 的内容不能为空")
+            if kind == "url" and not (isinstance(block.get("title"), str) and block["title"].strip()):
+                raise ValueError("资料链接需要标题")
+            wrote = True
+        else:
+            raise ValueError("正文只接受文本和内容块")
+    if not wrote:
+        raise ValueError("正文不能为空")
     for block in blocks:
         if isinstance(block, str):
             if block.strip():
@@ -173,7 +204,35 @@ def add_blocks(doc, blocks):
             raise ValueError("无法识别的正文段落：" + str(block))
 
 
+def has_spoken(blocks):
+    if isinstance(blocks, str):
+        return bool(blocks.strip())
+    return isinstance(blocks, list) and any(isinstance(b, str) and b.strip() for b in blocks)
+
+
+def check_bank(groups):
+    if not isinstance(groups, list) or not groups:
+        raise ValueError("第 4 章需要分类题库")
+    for index, group in enumerate(groups, 1):
+        questions = group.get("questions") if isinstance(group, dict) else None
+        if not isinstance(questions, list) or not questions:
+            raise ValueError(f"题库分区 {index} 缺少主问题")
+        for q in questions:
+            followups = q.get("followups") if isinstance(q, dict) else None
+            if not isinstance(followups, list) or not followups:
+                raise ValueError(f"题库分区 {index} 的主问题缺少追问")
+            for item in [q, *followups]:
+                if not isinstance(item, dict) or not all(
+                    isinstance(item.get(field), str) and item[field].strip()
+                    for field in ("title", "id")
+                ):
+                    raise ValueError(f"题库分区 {index} 的问题缺少标题或书签 ID")
+                if not has_spoken(item.get("answer")):
+                    raise ValueError("需要至少一段可朗读的答案，提示不算正文。题号 " + item["id"])
+
+
 def add_bank(doc, groups):
+    check_bank(groups)
     number = 0
     for index, group in enumerate(groups, 1):
         heading = doc.add_paragraph(group["title"], "目录分区")
@@ -188,8 +247,6 @@ def add_bank(doc, groups):
     for index, group in enumerate(groups, 1):
         last_project = None
         for j, q in enumerate(group["questions"]):
-            if not q["answer"] or not q["followups"] or any(not f["answer"] for f in q["followups"]):
-                raise ValueError("每个主问题和追问都需要口述答案：" + q["title"])
             project = q.get("project")
             if j == 0 or (project and project != last_project):
                 p = doc.add_paragraph(group["title"], "Heading 2")
@@ -210,9 +267,15 @@ def add_bank(doc, groups):
 
 
 def audit(path):
-    doc = Document(path)
+    try:
+        doc = Document(path)
+    except (OSError, BadZipFile, PackageNotFoundError, KeyError, ValueError, XMLSyntaxError):
+        return {"file": str(path), "bookmarks": 0, "internal_links": 0,
+                "errors": ["无法打开 Word 文档，请检查路径和文件格式"]}
     root = doc.element
     errors = []
+    if not any(p.text.strip() for p in doc.paragraphs):
+        errors.append("未找到非空正文")
     starts = list(root.iter(qn("w:bookmarkStart")))
     names = [s.get(qn("w:name")) for s in starts]
     if len(names) != len(set(names)):
@@ -244,6 +307,8 @@ def audit(path):
 
 def save_checked(doc, path):
     path = Path(path)
+    if path.suffix.lower() != ".docx":
+        raise ValueError("输出文件请使用 .docx 扩展名")
     if path.resolve() in {TEMPLATE.resolve(), EXAMPLE.resolve()}:
         raise ValueError("请选择新的交付路径")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -260,17 +325,20 @@ def save_checked(doc, path):
 
 
 def render(data, path):
-    if len(data["sections"]) != 7:
+    if not isinstance(data, dict) or not isinstance(data.get("cover"), dict) or not data["cover"]:
+        raise ValueError("请填写封面中的公司、岗位和候选人姓名")
+    if not isinstance(data.get("sections"), list) or len(data["sections"]) != 7:
         raise ValueError("完整文档应有七章")
     doc = new_document(**data["cover"])
     for i, content in enumerate(data["sections"], 1):
-        if not content:
-            raise ValueError(f"第 {i} 章缺少内容")
         add_section(doc, i)
-        if i == 4:
-            add_bank(doc, content)
-        else:
-            add_blocks(doc, content)
+        try:
+            if i == 4:
+                add_bank(doc, content)
+            else:
+                add_blocks(doc, content)
+        except ValueError as exc:
+            raise ValueError(f"第 {i} 章，{exc}") from exc
     save_checked(doc, path)
 
 
@@ -337,7 +405,12 @@ def main():
     if args.command=="render":
         if len(args.paths)!=2:
             parser.error("render 需要内容 JSON 和输出 DOCX")
-        render(json.loads(args.paths[0].read_text(encoding="utf-8")), args.paths[1])
+        if args.paths[0].resolve() == args.paths[1].resolve():
+            parser.error("输出路径不能覆盖输入 JSON")
+        try:
+            render(json.loads(args.paths[0].read_text(encoding="utf-8-sig")), args.paths[1])
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            parser.error(str(exc))
         paths=[args.paths[1]]
     elif args.command=="init":
         paths=build_assets()
