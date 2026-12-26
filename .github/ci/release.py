@@ -83,7 +83,7 @@ def check_zip(path):
 
 def collect(version, sha):
     names = filenames(version)
-    packages = [p for p in Path("incoming").glob("packages*/**/*") if not p.is_dir()]
+    packages = [p for p in Path("incoming").rglob("*") if not p.is_dir()]
     require(sorted(p.name for p in packages) == sorted(names), "Unexpected, duplicate or missing packages")
     folder = Path("out")
     folder.mkdir()
