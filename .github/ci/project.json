@@ -1,0 +1,10 @@
+{
+  "title": "Enzo Skills",
+  "baseline": "0.1.0",
+  "files": {
+    "enzo-skills-{version}.zip": "整包，含下列两个技能。",
+    "context-handoff-keeper-{version}.zip": "单独安装交接技能。",
+    "interview-coach-{version}.zip": "单独安装面试技能。"
+  },
+  "help": "整包与单包任选，解压到个人技能目录。请备份同名本地改动。交接检查需 Python 3.9 或以上，对比提交还需要 Git。面试技能的 Word 功能另需 python-docx。"
+}
