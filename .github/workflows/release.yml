@@ -1,6 +1,8 @@
 name: Enzo Skills · 测试、打包与发布
 
 on:
+  schedule:
+    - cron: '37 3 * * 1'
   pull_request:
   push:
     branches: [main, 'ci/**']
